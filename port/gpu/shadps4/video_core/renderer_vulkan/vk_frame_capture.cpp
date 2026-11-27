@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <format>
@@ -288,15 +290,25 @@ void FrameCapture::Dispatch(u64 cs_hash, u32 x, u32 y, u32 z) {
 }
 
 void FrameCapture::Buffer(u64 stage_hash, u32 slot, VAddr address, const void* data, u64 size) {
-    const u64 bytes = std::min<u64>(size, 1024) & ~u64(3);
-    std::string out = std::format("  buffer stage {:016x} slot {} at {:#x} size {}:", stage_hash,
-                                  slot, address, size);
-    const auto* words = static_cast<const float*>(data);
+    const u64 bytes = data ? (std::min<u64>(size, 1024) & ~u64(3)) : 0;
+    char head[160];
+    std::snprintf(head, sizeof(head), "  buffer stage %016llx slot %u at %#llx size %llu:",
+                  static_cast<unsigned long long>(stage_hash), slot, static_cast<unsigned long long>(address),
+                  static_cast<unsigned long long>(size));
+    std::string out = head;
+    // Copied first (a guest page can disappear under the GPU thread) and printed with snprintf.
+    float words[256];
+    if (bytes) {
+        std::memcpy(words, data, bytes);
+    }
+    char item[48];
     for (u64 i = 0; i < bytes / 4; ++i) {
         if (i % 8 == 0) {
-            out += std::format("\n    [{:3}]", i);
+            std::snprintf(item, sizeof(item), "\n    [%3llu]", static_cast<unsigned long long>(i));
+            out += item;
         }
-        out += std::format(" {:12.6g}", words[i]);
+        std::snprintf(item, sizeof(item), " %12.6g", static_cast<double>(words[i]));
+        out += item;
     }
     pending_buffers.push_back(std::move(out));
 }

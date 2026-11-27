@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
+#include "video_core/renderer_vulkan/vr/gr2_vr.h" // VR
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -219,6 +221,38 @@ void CameraMotion::RecordMotion(vk::CommandBuffer cmdbuf, vk::ImageView depth_vi
 }
 
 void CameraMotion::OnConstants(const float* data) {
+    // Gravity Rush 2 scene constants (352 bytes, found with HARNESS_SCAN): row-major world-to-view 3x4 +
+    // (0,0,0,1) at float 0, OpenGL-style projection at 16 (x scale, y scale, -1, -2*near; w = -1) and a
+    // second copy of both at 32/48, render size at 64/65, near at 68, far at 69.
+    if (data[69] == 10000.0f && data[68] > 0.0f && data[68] < 1.0f && data[64] >= 64.0f &&
+        data[65] >= 64.0f && data[16] != 0.0f && data[21] != 0.0f &&
+        data[31] == 0.0f && data[26] < -0.9f && data[26] > -1.1f) {
+        if (frame_has_camera) {
+            return; // the first one of a frame is the main camera
+        }
+        previous = current;
+        std::memcpy(current.view.data(), data, 12 * sizeof(float));
+        // view to world: transpose of the rotation, camera position -R^T t
+        const float* v = data;
+        const float pos[3] = {-(v[0] * v[3] + v[4] * v[7] + v[8] * v[11]),
+                              -(v[1] * v[3] + v[5] * v[7] + v[9] * v[11]),
+                              -(v[2] * v[3] + v[6] * v[7] + v[10] * v[11])};
+        for (int i = 0; i < 3; ++i) {
+            current.inv_view[i * 4 + 0] = v[0 + i];
+            current.inv_view[i * 4 + 1] = v[4 + i];
+            current.inv_view[i * 4 + 2] = v[8 + i];
+            current.inv_view[i * 4 + 3] = pos[i];
+        }
+        current.proj = {data[16], data[21], data[26], data[27]};
+        current.valid = true;
+        const std::array<u32, 2> size{u32(data[64]), u32(data[65])};
+        if (size != render_size) {
+            std::printf("Camera motion: scene render size %ux%u\n", size[0], size[1]);
+            render_size = size;
+        }
+        frame_has_camera = true;
+        return;
+    }
     // Scene constants: far plane 3000, 1/far, and the render size.
     if (data[0] != 3000.0f || data[4] < 64.0f || data[5] < 64.0f ||
         std::abs(data[1] * data[0] - 1.0f) > 1e-3f) {
@@ -248,6 +282,25 @@ void CameraMotion::OnDisplayPass(VideoCore::ImageId frame) {
     if (debug_overlay && frame && depth_id && current.valid && previous.valid) {
         Overlay(frame);
     }
+    // flat2vr harness telemetry: once per second, how many presented frames had a 3D scene camera
+    // (view/projection constants found) and how many did not (menus, comic panels, movies).
+    {
+        static auto window_start = std::chrono::steady_clock::now();
+        static u32 scene_frames = 0, flat_frames = 0;
+        (frame_has_camera ? scene_frames : flat_frames)++;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - window_start >= std::chrono::seconds(1)) {
+            std::printf("Harness: scene_frames=%u flat_frames=%u fov_deg=%.1f cam_pos=%.2f,%.2f,%.2f fwd=%.3f,%.3f,%.3f\n",
+                        scene_frames, flat_frames,
+                        current.valid ? 2.0f * std::atan(1.0f / current.proj[1]) * 57.29578f : 0.0f,
+                        current.inv_view[3], current.inv_view[7], current.inv_view[11],
+                        -current.view[8], -current.view[9], -current.view[10]);
+            std::fflush(stdout);
+            scene_frames = flat_frames = 0;
+            window_start = now;
+        }
+    }
+    Vr::SetSceneActive(frame_has_camera); // VR: 3D scene (head-tracked later) or UI (floating screen)
     if (!frame_has_camera) InvalidateHistory();
     frame_has_camera = false;
     depth_id = {};

@@ -609,6 +609,7 @@ static void apply_mouse_touch(PadData *d) {
     ++d->touch_count;
     if (mouse_pad.out.click) d->buttons|=BTN_TOUCHPAD;
 }
+extern void gr2vr_stick(float user_x, float user_y, float *x, float *y); /* gpu/shadps4/.../vr/gr2_vr.cpp */
 static void key_axis(uint8_t *axis, bool negative, bool positive) {
     if (negative || positive) *axis=(uint8_t)(128-(negative ? 128 : 0)+(positive ? 127 : 0));
 }
@@ -646,6 +647,17 @@ static void sample_host(PadData *d) {
         }
     }
     sample_motion(d,g,k);
+    {   /* flat2vr: the VR layer steers the game's camera with small right-stick deflections (gr2_vr.cpp) so the game's own
+         * camera, culling included, follows the head. */
+        float vx=0, vy=0;
+        /* the player's own right stick (gamepad, keyboard or mouse already added) goes in: it moves the loop's reference */
+        gr2vr_stick((float)((int)d->right_x-128)/127.0f,(float)((int)d->right_y-128)/127.0f,&vx,&vy);
+        if (vx!=0.0f || vy!=0.0f) {
+            int x=(int)d->right_x+(int)(vx*127.0f), y=(int)d->right_y+(int)(vy*127.0f);
+            d->right_x=(uint8_t)(x<0 ? 0 : x>255 ? 255 : x);
+            d->right_y=(uint8_t)(y<0 ? 0 : y>255 ? 255 : y);
+        }
+    }
     /* The keyboard works with or without a gamepad: its buttons add to the pad's, and a stick
      * follows the keys only while one of them is held. */
     if (!k) return;

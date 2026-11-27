@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <string>
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -211,6 +213,7 @@ private:
     u32 m_max_num_video_framebuffers{};
 
     std::atomic_bool m_is_looping = false;
+    std::string m_path; // flat2vr: for the log lines (which movie)
     std::atomic_bool m_is_paused = false;
     std::atomic_bool m_is_eof = false;
 

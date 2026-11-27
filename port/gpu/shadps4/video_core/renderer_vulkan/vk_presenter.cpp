@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "video_core/renderer_vulkan/vr/vr_multiview.h" // VR (multiview)
 #include "common/debug.h"
 #include "common/elf_info.h"
 #include "common/io_file.h"
@@ -16,6 +17,7 @@
 #include "tlg_settings.h"
 #include "tlg_graphics.h"
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
+#include "video_core/renderer_vulkan/vr/gr2_vr.h" // VR
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "video_core/renderer_vulkan/vk_warmup_inbox.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -358,7 +360,7 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
 // tlg: raw copy of an image for TLG_FRAME_DUMP_TRIGGER, written once the GPU is done.
 static void DumpRaw(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
                     vk::Image image, vk::ImageLayout layout, u32 w, u32 h, const char* name,
-                    int index) {
+                    int index, u32 layer = 0) {
     const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                        .size = VkDeviceSize(w) * h * 4,
                                        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
@@ -373,7 +375,7 @@ static void DumpRaw(const Instance& instance, Scheduler& scheduler, vk::CommandB
         return;
     }
     cmdbuf.copyImageToBuffer(image, layout, buffer,
-                             vk::BufferImageCopy{.imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                             vk::BufferImageCopy{.imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, layer, 1},
                                                  .imageExtent = {w, h, 1}});
     const char* dir = std::getenv("TLG_DUMP_DIR");
     char path[512];
@@ -443,6 +445,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 
     vk::ImageView image_view{};
     vk::Extent2D image_size{};
+    bool vr_captured = false; // VR (flat2vr): the guest's display buffer went to the headset at its own size
     if (upscaled) {
         const auto device = instance.GetDevice();
         image_view = Check(device.createImageView({
@@ -468,6 +471,36 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &to_read});
     } else {
         auto& image = texture_cache.GetImage(image_id);
+        if (Vr::WantsDisplayBuffer() && !frame->is_hdr) {
+            // VR: the game's own output (before the port scales it to the window) into the headset's ring.
+            const auto format = image.info.pixel_format;
+            const bool srgb = format == vk::Format::eR8G8B8A8Srgb || format == vk::Format::eB8G8R8A8Srgb ||
+                              format == vk::Format::eA8B8G8R8SrgbPack32;
+            // Byte order of the image's own format against the format the port views the buffer as (the real one):
+            // when they differ and the real one is BGRA, the bytes are copied raw (a blit would swap red and blue).
+            const auto bgra = [](vk::Format f) {
+                return f == vk::Format::eB8G8R8A8Srgb || f == vk::Format::eB8G8R8A8Unorm;
+            };
+            const auto rgba = [](vk::Format f) {
+                return f == vk::Format::eR8G8B8A8Srgb || f == vk::Format::eR8G8B8A8Unorm ||
+                       f == vk::Format::eA8B8G8R8SrgbPack32 || f == vk::Format::eA8B8G8R8UnormPack32;
+            };
+            const bool rgba_ring = bgra(view_info.format) && rgba(format);
+            runtime.Transit(&image, vk::ImageLayout::eTransferSrcOptimal, vk::PipelineStageFlagBits2::eTransfer,
+                            vk::AccessFlagBits2::eTransferRead);
+            runtime.FlushBarriers();
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                std::printf("VR: display buffer %ux%u (attribute %ux%u), format %d, viewed as %d, %s; GR2_OUTPUT_RES=%s\n",
+                            image.info.size.width, image.info.size.height, unsigned(attribute.attrib.width),
+                            unsigned(attribute.attrib.height), int(format), int(view_info.format),
+                            rgba_ring ? "RGBA-order ring" : "BGRA ring", std::getenv("GR2_OUTPUT_RES") ? std::getenv("GR2_OUTPUT_RES") : "-");
+            }
+            Vr::RecordFrame(cmdbuf, image.GetImage(), vk::ImageLayout::eTransferSrcOptimal, image.info.size.width,
+                            image.info.size.height, srgb, rgba_ring, Vr::Multiview::Stereo(image));
+            vr_captured = true;
+        }
         if (frame_dump) {
             runtime.Transit(&image, vk::ImageLayout::eTransferSrcOptimal,
                             vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
@@ -475,6 +508,10 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             DumpRaw(instance, draw_scheduler, cmdbuf, image.GetImage(),
                     vk::ImageLayout::eTransferSrcOptimal, image.info.size.width,
                     image.info.size.height, "display", frame_dump_index);
+            if (Vr::Multiview::Stereo(image)) { // VR native stereo: the right eye's layer too
+                DumpRaw(instance, draw_scheduler, cmdbuf, image.GetImage(), vk::ImageLayout::eTransferSrcOptimal,
+                        image.info.size.width, image.info.size.height, "displayR", frame_dump_index, 1);
+            }
         }
         image_view = *image.FindView(view_info).image_view;
         image_size = vk::Extent2D{image.info.size.width, image.info.size.height};
@@ -518,11 +555,17 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         ++frame_dump_index;
     }
 
+    // VR: the finished frame into the headset's screen ring (published after the flush below).
+    if (!frame->is_hdr && !vr_captured) {
+        Vr::RecordFrame(cmdbuf, frame->image, vk::ImageLayout::eGeneral, frame->width, frame->height, false);
+    }
+
     // Flush frame creation commands.
     frame->ready_semaphore = draw_scheduler.GetWorkSemaphore()->Handle();
     frame->ready_tick = draw_scheduler.CurrentTick();
     SubmitInfo info{};
     draw_scheduler.Flush(info);
+    Vr::SubmitFrame(VkSemaphore(frame->ready_semaphore), frame->ready_tick); // VR: published
 
     // tlg: the GPU command thread runs at most TLG_FRAMES_AHEAD (default 1) guest frames
     // ahead of the GPU: it waits here for the frame that many flips back. When the GPU is the

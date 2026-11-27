@@ -4,8 +4,14 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #endif
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
 #include <unordered_set>
 #include <xxhash.h>
+#include "video_core/renderer_vulkan/vr/gr2_vr.h" // VR
+#include "video_core/renderer_vulkan/vr/vr_multiview.h" // VR (multiview)
 #include "video_core/renderer_vulkan/ui_composition.h"
 #include "tlg_toggles.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
@@ -31,6 +37,60 @@
 #include "video_core/renderer_vulkan/vk_shader_hle.h"
 #include "video_core/texture_cache/image_view.h"
 #include "video_core/texture_cache/texture_cache.h"
+
+
+// flat2vr harness: HARNESS_SCAN=1 looks in every graphics constant buffer (<= 8 KiB) for a perspective
+// projection (4x4, only the diagonal and the last column/row populated, y/x scale ~ 16:9) and logs
+// each distinct (shader, slot, size, offset) once plus a hit count every ~600 sightings.
+namespace {
+void HarnessScan(const float* f, u32 size, u32 pgm_hash, u32 slot, bool ring) {
+    static const bool enabled = std::getenv("HARNESS_SCAN") != nullptr;
+    if (!enabled || size < 64 || size > 8192 || (reinterpret_cast<uintptr_t>(f) & 3)) {
+        return;
+    }
+    static std::unordered_map<u64, u32> seen;
+    const u32 n = size / 4;
+    for (u32 i = 0; i + 16 <= n; ++i) {
+        const float* m = f + i;
+        if (!(std::abs(m[0]) > 0.2f && std::abs(m[0]) < 20.0f && std::abs(m[5]) > 0.2f &&
+              std::abs(m[5]) < 20.0f)) {
+            continue;
+        }
+        const float ratio = std::abs(m[5] / m[0]);
+        if (std::abs(ratio - 16.0f / 9.0f) > 0.03f && std::abs(ratio - 9.0f / 16.0f) > 0.02f) {
+            continue;
+        }
+        if (std::abs(m[1]) > 1e-4f || std::abs(m[4]) > 1e-4f || std::abs(m[3]) > 1e-4f ||
+            std::abs(m[7]) > 1e-4f || std::abs(m[6]) > 1e-4f || std::abs(m[9]) > 1e-4f) {
+            continue;
+        }
+        const u64 key = (u64(pgm_hash) << 32) ^ (u64(slot) << 24) ^ (u64(size) << 8) ^ i;
+        const u32 count = ++seen[key];
+        if (count == 1 || count % 600 == 0) {
+            std::printf("HarnessScan: proj? %s shader %08x slot %u size %u offset_f %u hits %u\n"
+                        "  %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g\n",
+                        ring ? "ring" : "direct", pgm_hash, slot, size, i, count, m[0], m[1], m[2],
+                        m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13],
+                        m[14], m[15]);
+            std::fflush(stdout);
+        }
+        // Full dumps of a buffer holding a projection: first sighting and every 300th, up to 10 per
+        // (shader, slot, size, offset), to see which of its fields move with the camera.
+        static std::unordered_map<u64, u32> dumps;
+        if ((count == 1 || count % 300 == 0) && dumps[key] < 10) {
+            ++dumps[key];
+            std::printf("HarnessDump: shader %08x slot %u size %u proj_at %u n %u\n", pgm_hash, slot,
+                        size, i, dumps[key]);
+            for (u32 j = 0; j < n; j += 8) {
+                std::printf("  [%3u]", j);
+                for (u32 k = j; k < j + 8 && k < n; ++k) std::printf(" %.5g", f[k]);
+                std::printf("\n");
+            }
+            std::fflush(stdout);
+        }
+    }
+}
+} // namespace
 
 namespace Vulkan {
 
@@ -554,6 +614,17 @@ void Rasterizer::CollectRingBindings(const Shader::Info& stage, const PreparedDr
         } else {
             memory->CopySparseMemory(address, dst, size);
         }
+        if (size == 352) {
+            // VR: the scene constants are only observed (the head steers the game's own camera through the stick).
+            alignas(16) float camera[88];
+            if (source) {
+                std::memcpy(camera, source, sizeof(camera));
+            } else {
+                memory->CopySparseMemory(address, reinterpret_cast<u8*>(camera), sizeof(camera));
+            }
+            Vr::NoteCamera(camera);
+        }
+        Vr::DumpConstants(stage.pgm_hash, index, dst, size);
         constant_ring->Flush(*offset, size);
         out.push_back({index, static_cast<u32>(size), *offset, address});
     };
@@ -1024,6 +1095,14 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         scene_debug_frame = scene_debug && std::remove(scene_debug) == 0;
         scene_targets->debug = scene_debug_frame;
     }
+    {
+        const auto* skip_ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+        const auto* skip_vs = pipeline->GetStages()[u32(Shader::SwStage::Vertex)];
+        if ((skip_ps && Vr::SkipPass('p', skip_ps->pgm_hash)) || (skip_vs && Vr::SkipPass('v', skip_vs->pgm_hash))) {
+            bind_prepared = nullptr;
+            return;
+        }
+    }
     bind_prepared = used_prepared;
     motion_draw = pipeline->GetGraphicsKey().motion_vectors;
     motion_geometry = 0;
@@ -1166,7 +1245,7 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
     const auto& fetch_shader = pipeline->GetFetchShader();
     const auto [vertex_offset, instance_offset] = GetDrawOffsets(regs, vs_info, fetch_shader);
 
-    const vk::Pipeline handle = pipeline->Handle();
+    const vk::Pipeline handle = Vr::Multiview::Variant(pipeline->Handle(), state.view_mask); // VR (multiview)
     const vk::Pipeline square = SquarePass(*pipeline);
     const u32 num_indices = regs.num_indices;
     const u32 num_instances = regs.num_instances.NumInstances();
@@ -1311,7 +1390,7 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
 
     ASSERT(stride == (is_indexed ? sizeof(VkDrawIndexedIndirectCommand)
                                  : sizeof(VkDrawIndirectCommand)));
-    const vk::Pipeline handle = pipeline->Handle();
+    const vk::Pipeline handle = Vr::Multiview::Variant(pipeline->Handle(), state.view_mask); // VR (multiview)
     const vk::Pipeline square = SquarePass(*pipeline);
     const vk::Buffer args = buffer->Handle();
     const u64 args_offset = base;
@@ -1371,6 +1450,10 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     const auto& cs_program = CsRegs();
 
     const auto& cs = pipeline->GetStage(Shader::SwStage::Compute);
+    Vr::PassLog('c', cs.pgm_hash, 0, cs_program.dim_x, cs_program.dim_y, 0, false);
+    if (Vr::SkipPass('c', cs.pgm_hash)) {
+        return;
+    }
     // After the resource binding: its transfers (image uploads, downloads) mark themselves.
     const auto mark = [&] {
         if (auto* profiler = GpuProfiler::Get()) {
@@ -1408,6 +1491,7 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
         cmdbuf.dispatch(dim_x, dim_y, dim_z);
     });
+    Vr::Multiview::SecondEye(scheduler, pipeline->GetLayout(), push_data, handle, dim_x, dim_y, dim_z); // VR
     DebugState.IncDispatch();
 
     ResetBindings(true);
@@ -1464,6 +1548,7 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
         cmdbuf.bindPipeline(vk::PipelineBindPoint::eCompute, handle);
         cmdbuf.dispatchIndirect(args, args_offset);
     });
+    Vr::Multiview::SecondEye(scheduler, pipeline->GetLayout(), push_data, handle, 0, 0, 0, args, args_offset); // VR
     DebugState.IncDispatch();
 
     ResetBindings(true);
@@ -1656,6 +1741,26 @@ bool Rasterizer::BindResources(const Pipeline* pipeline) {
     // Bind resource buffers and textures.
     Shader::Backend::Bindings binding{};
     push_data = MakeUserData(Regs());
+    if (!pipeline->IsCompute()) {
+        // VR (flat2vr): UI draws get a 2D (projective) transform: scaled around the screen centre, or with the head camera
+        // placed where the game's camera looks (push data vr_ui.y = on, vr_hud = the 3x3).
+        auto extent = DbExtent();
+        if (!extent.Valid()) {
+            extent = CbExtent(0);
+        }
+        const auto* vs_stage = pipeline->GetStages()[u32(Shader::SwStage::Vertex)];
+        if (vs_stage && !Regs().depth_control.depth_enable &&
+            Vr::UiTransform(vs_stage->pgm_hash, extent.width, extent.height, push_data.vr_hud.data())) {
+            push_data.vr_ui = {1.0f, 1.0f, 0.0f, 0.0f};
+        }
+        Vr::NoteDraw(extent.width, extent.height, Regs().depth_control.depth_enable != 0,
+                     push_data.vr_ui[1] != 0.0f, vs_stage ? vs_stage->pgm_hash : 0);
+        const auto* ps_stage = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
+        Vr::PassLog('d', vs_stage ? vs_stage->pgm_hash : 0, ps_stage ? ps_stage->pgm_hash : 0, extent.width,
+                    extent.height,
+                    std::popcount(static_cast<const GraphicsPipeline*>(pipeline)->GetGraphicsKey().mrt_mask & 0xff),
+                    Regs().depth_control.depth_enable != 0);
+    }
     if (!HelperEligible(pipeline)) {
         ++helper_serial;
         for (const auto* stage : pipeline->GetStages()) {
@@ -2129,7 +2234,11 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                                      reinterpret_cast<const void*>(ring->address), ring->size);
             }
             if (!desc.IsSpecial()) {
-                if (ring->size == 864 && gbuffer_draw &&
+                if (memory->IsValidGpuMapping(ring->address, 0)) {
+                    HarnessScan(reinterpret_cast<const float*>(ring->address), u32(ring->size),
+                                u32(stage.pgm_hash), binding.buffer, true);
+                }
+                if (((ring->size == 864 && gbuffer_draw) || ring->size == 352) &&
                     memory->IsValidGpuMapping(ring->address, 0)) {
                     camera_motion->OnConstants(reinterpret_cast<const float*>(ring->address));
                 }
@@ -2190,7 +2299,16 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
         } else {
             const auto vsharp =
                 prepared ? prepared->buffer_sharps[buffer_index] : desc.GetSharp(stage);
-            if (vsharp.GetSize() == 864 && gbuffer_draw &&
+            if (vsharp.GetSize() == 352 && vsharp.base_address != 0 &&
+                memory->IsValidGpuMapping(vsharp.base_address, 0)) {
+                // the ring was full: the guest buffer is bound directly
+                Vr::NoteCamera(reinterpret_cast<const float*>(vsharp.base_address));
+            }
+            if (vsharp.base_address != 0 && memory->IsValidGpuMapping(vsharp.base_address, 0)) {
+                HarnessScan(reinterpret_cast<const float*>(vsharp.base_address),
+                            u32(vsharp.GetSize()), u32(stage.pgm_hash), binding.buffer, false);
+            }
+            if (((vsharp.GetSize() == 864 && gbuffer_draw) || vsharp.GetSize() == 352) &&
                 memory->IsValidGpuMapping(vsharp.base_address, 0)) {
                 camera_motion->OnConstants(reinterpret_cast<const float*>(vsharp.base_address));
             }
@@ -2526,6 +2644,7 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             }
             image.usage.storage |= is_storage;
             image.usage.texture |= !is_storage;
+            Vr::Multiview::NoteImage(image, is_storage); // VR (multiview)
             if (FrameCapture::Active()) {
                 FrameCapture::Sampled(image.info, is_storage);
             }
@@ -3058,6 +3177,7 @@ RenderState Rasterizer::BeginRenderingFull(const GraphicsPipeline* pipeline) {
     if (state.num_layers == std::numeric_limits<u16>::max()) {
         state.num_layers = 1;
     }
+    state.view_mask = Vr::Multiview::PassViewMask(texture_cache, cb_descs, state.num_color_attachments, db_desc); // VR
 
     if (reduced) {
         // Half-resolution passes keep the scene's factor (proxy / native = scene / 1920).

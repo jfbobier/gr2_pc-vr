@@ -59,6 +59,7 @@ static uint64_t read64(FILE *f) {
     return n;
 }
 static size_t round_page(size_t size) { return (size + page_size - 1) & ~(page_size - 1); }
+extern void tlggpu_vr_set_image(uintptr_t image, uint64_t size); /* gpu/shadps4 .../vr/gr2_vr.cpp */
 static void *allocate(size_t size) {
     void *low=runtime_low_map(size,PROT_READ|PROT_WRITE);
     if (low) return low;
@@ -1198,7 +1199,9 @@ int main(int argc, char **argv) {
             executable_entry = 1;
     }
     if (!executable_entry) fail("entry is not executable");
-    printf("Mapped %" PRIu64 " bytes, %" PRIu64 " segments; applied %" PRIu64 " relocations\n", size, ns, nr);
+    printf("Mapped %" PRIu64 " bytes, %" PRIu64 " segments; applied %" PRIu64 " relocations; image base 0x%llx\n", size, ns, nr,
+           (unsigned long long)(uintptr_t)image);
+    tlggpu_vr_set_image((uintptr_t)image, size);
     if (native_libc) {
         for (uint64_t m=0;m<module_count;++m) {
             int init_executable=0;

@@ -56,6 +56,8 @@ AvPlayerSource::~AvPlayerSource() {
 
 bool AvPlayerSource::Init(const AvPlayerInitData& init_data, std::string_view path) {
     m_memory_replacement = init_data.memory_replacement;
+    m_path = std::string(path);
+    std::fprintf(stderr, "tlg-av: %p open %s\n", (void*)this, m_path.c_str());
     m_max_num_video_framebuffers =
         std::min(std::max(2, init_data.num_output_video_framebuffers), 16);
 
@@ -561,6 +563,13 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
         return;
     }
     LOG_INFO(Lib_AvPlayer, "Demuxer Thread started");
+    std::fprintf(stderr, "tlg-av: %p demuxing %s (looping %d)\n", (void*)this, m_path.c_str(), int(m_is_looping.load()));
+
+    // flat2vr guard (2026-11-27): a looping movie whose pass after seeking back delivers no packet at all would spin here
+    // forever (seek, end of file, seek...) without a frame or an end event, and the game waits for it. Seen once on the
+    // user's PC during a cartoon: a player that never stopped, 3.3 million small file reads (15 GB) in ~5 minutes. Such a
+    // movie is ended like a non-looping one, so the game gets its normal end-of-movie event.
+    u64 pass_packets = 0, passes = 0;
 
     while (!stop.stop_requested()) {
         if (m_video_packets.Size() > 30 &&
@@ -572,24 +581,36 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
         const auto res = av_read_frame(m_avformat_context.get(), up_packet.get());
         if (res < 0) {
             if (res == AVERROR_EOF) {
+                if (m_is_looping && pass_packets == 0) {
+                    std::fprintf(stderr, "tlg-av: %p loop pass %llu of %s delivered no packet: ending the movie (guard)\n",
+                                 (void*)this, (unsigned long long)passes, m_path.c_str());
+                    break;
+                }
                 if (m_is_looping) {
+                    ++passes;
+                    if (passes <= 3 || passes % 100 == 0) {
+                        std::fprintf(stderr, "tlg-av: %p loop back %llu (%llu packets in the pass)\n", (void*)this,
+                                     (unsigned long long)passes, (unsigned long long)pass_packets);
+                    }
+                    pass_packets = 0;
                     LOG_INFO(Lib_AvPlayer, "EOF reached in demuxer. Looping the source...");
                     m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_LOOPING_BACK);
-                    avio_seek(m_avformat_context->pb, 0, SEEK_SET);
-                    if (m_video_stream_index.has_value()) {
-                        const auto index = m_streams[m_video_stream_index.value()].ffmpeg_index;
-                        const auto stream = m_avformat_context->streams[index];
-                        avformat_seek_file(m_avformat_context.get(), index, 0, 0, stream->duration,
-                                           0);
+                    // flat2vr (2026-11-27): the per-stream seek to [0, duration] did not take on the game's looping movies
+                    // (hud_title_menu.mp4: the pass after it delivered nothing, the demuxer then spun forever = the cartoon
+                    // freeze). One seek of the whole file with an open window (any key frame, nearest 0; FFmpeg falls back to
+                    // the other direction itself) and, failing that, a backward frame seek.
+                    int seek = avformat_seek_file(m_avformat_context.get(), -1, INT64_MIN, 0, INT64_MAX, 0);
+                    if (seek < 0) {
+                        seek = av_seek_frame(m_avformat_context.get(), -1, 0, AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY);
                     }
-                    if (m_audio_stream_index.has_value()) {
-                        const auto index = m_streams[m_audio_stream_index.value()].ffmpeg_index;
-                        const auto stream = m_avformat_context->streams[index];
-                        avformat_seek_file(m_avformat_context.get(), index, 0, 0, stream->duration,
-                                           0);
+                    if (seek < 0 && (passes <= 3 || passes % 100 == 0)) {
+                        std::fprintf(stderr, "tlg-av: %p seeking %s back to the start failed (%d)\n", (void*)this,
+                                     m_path.c_str(), seek);
                     }
                     continue;
                 } else {
+                    std::fprintf(stderr, "tlg-av: %p end of %s (%llu packets in the last pass)\n", (void*)this,
+                                 m_path.c_str(), (unsigned long long)pass_packets);
                     LOG_INFO(Lib_AvPlayer, "EOF reached in demuxer. Exiting.");
                     break;
                 }
@@ -603,9 +624,11 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
         if (up_packet->stream_index == m_video_stream_index) {
             m_video_packets.Push(std::move(up_packet));
             m_video_packets_cv.Notify();
+            ++pass_packets;
         } else if (up_packet->stream_index == m_audio_stream_index) {
             m_audio_packets.Push(std::move(up_packet));
             m_audio_packets_cv.Notify();
+            ++pass_packets;
         }
     }
 

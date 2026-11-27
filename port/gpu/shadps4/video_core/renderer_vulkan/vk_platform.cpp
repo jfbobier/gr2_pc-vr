@@ -13,6 +13,8 @@
 #define VK_USE_PLATFORM_XLIB_KHR
 #endif
 
+#include <algorithm>
+#include <string_view>
 #include <vector>
 #include <fmt/ranges.h>
 
@@ -23,6 +25,7 @@
 #include "sdl_window.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "video_core/renderer_vulkan/vk_dlss.h"
+#include "video_core/renderer_vulkan/vr/gr2_vr.h" // VR
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -291,6 +294,13 @@ vk::UniqueInstance CreateInstance(Frontend::WindowSystemType window_type, bool e
     // tlg: DLSS (optional bridge DLL) needs its own instance extensions.
     if (Dlss* dlss = Dlss::Get()) {
         dlss->AppendInstanceExtensions(extensions);
+    }
+    // VR: the OpenXR runtime's instance extensions (GR2_VR=1 only).
+    for (const char* name : Vr::InstanceExtensions()) {
+        if (std::none_of(extensions.begin(), extensions.end(),
+                         [&](const char* e) { return std::string_view{e} == name; })) {
+            extensions.push_back(name);
+        }
     }
 
     const vk::ApplicationInfo application_info = {

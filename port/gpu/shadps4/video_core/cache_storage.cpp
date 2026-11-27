@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "video_core/renderer_vulkan/vr/vr_multiview.h" // VR (multiview)
 #include "common/elf_info.h"
 #include "common/io_file.h"
 #include "common/polyfill_thread.h"
@@ -82,8 +83,15 @@ void PruneOtherRevisions(const std::filesystem::path& cache_path) {
     const std::string serial{Common::ElfInfo::Instance().GameSerial()};
     const auto name = cache_path.filename().string();
     std::error_code ec;
+    // VR (multiview): the multiview shaders live in a folder of their own ("_mv"): neither mode prunes the other's.
+    if (name.find("_mv") != std::string::npos) {
+        return;
+    }
     for (const auto& entry : std::filesystem::directory_iterator(cache_path.parent_path(), ec)) {
         const auto other = entry.path().filename().string();
+        if (other.find("_mv") != std::string::npos) {
+            continue;
+        }
         if (entry.is_directory(ec) && other != name &&
             (other == serial || other.rfind(serial + "-", 0) == 0)) {
             LOG_INFO(Render, "Removing shader cache of another recompiler revision: {}", other);
@@ -101,7 +109,7 @@ std::filesystem::path GameCacheDir() {
     const std::string serial{Common::ElfInfo::Instance().GameSerial()};
 #ifdef TLG_SHADER_CACHE_KEY
     return Common::FS::GetUserPath(Common::FS::PathType::CacheDir) /
-           (serial + "-" + TLG_SHADER_CACHE_KEY);
+           (serial + "-" + TLG_SHADER_CACHE_KEY + Vulkan::Vr::Multiview::CacheSuffix()); // VR: "_mv1" for multiview
 #else
     return Common::FS::GetUserPath(Common::FS::PathType::CacheDir) / serial;
 #endif

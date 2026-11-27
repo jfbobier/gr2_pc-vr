@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "video_core/renderer_vulkan/vr/vr_multiview.h" // VR (multiview)
 #include <boost/container/small_vector.hpp>
 #include "tlg_toggles.h"
 #include "video_core/buffer_cache/buffer.h"
@@ -232,6 +233,7 @@ void Runtime::UploadImage(VideoCore::Image* dst, const VideoCore::Buffer* src,
     SetBackingSamples(dst, dst->info.num_samples, false);
     scheduler.EndRendering();
     const TransferMark mark{*this, "image upload", *dst};
+    upload_copies = Vr::Multiview::StereoUploads(*dst, upload_copies); // VR (multiview): both eyes
 
     bool needs_flush =
         Transit(dst, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eCopy,
@@ -394,6 +396,7 @@ void Runtime::CopyImage(VideoCore::Image* src, VideoCore::Image* dst) {
 
         regions.push_back(region);
     }
+    Vr::Multiview::StereoCopies(*src, *dst, regions); // VR (multiview): the right eye's layer
 
     scheduler.EndRendering();
 
@@ -627,7 +630,8 @@ void Runtime::ResolveImage(VideoCore::Image* src, VideoCore::Image* dst,
         FlushBarriers();
     }
 
-    const auto [src_layers, dst_layers] = SanitizeCopyLayers(src->info, dst->info, 1, "ResolveImage");
+    const auto [src_layers, dst_layers] = Vr::Multiview::ResolveLayers(
+        *src, *dst, SanitizeCopyLayers(src->info, dst->info, 1, "ResolveImage")); // VR (multiview): both eyes
     if (!needs_resolve) {
         const vk::ImageCopy region = {
             .srcSubresource{
@@ -696,7 +700,8 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
         .baseMipLevel = range.base.level,
         .levelCount = range.extent.levels,
         .baseArrayLayer = range.base.layer,
-        .layerCount = range.extent.layers,
+        // VR (multiview): a stereo image's right eye is its second layer, which the guest's range never names
+        .layerCount = range.extent.layers + (Vr::Multiview::Stereo(*dst) && range.base.layer == 0 ? 1u : 0u),
     };
     scheduler.Record([image = dst->GetImage(), color = clear_value.color,
                       vk_range](vk::CommandBuffer cmdbuf) {

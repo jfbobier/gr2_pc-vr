@@ -361,6 +361,11 @@ void runtime_freeze_report(FILE *out, const char *head) {
             if (guest == (pass == 0)) add_thread(&t, &caps[i], info, now_ms, infos, records);
         }
     }
+    {
+        char locks[4096];
+        runtime_rwlock_describe(locks, sizeof(locks));
+        if (locks[0]) add(&t, "FREEZE: rwlocks held or waited for:\n%s", locks);
+    }
     add(&t, "FREEZE: end of report (%zu threads; the game keeps running)\n", threads);
     if (t.data) { fwrite(t.data, 1, t.length, out); fflush(out); }
     free(t.data); free(caps); free(infos);

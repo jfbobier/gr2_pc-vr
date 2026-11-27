@@ -8,13 +8,31 @@
 #include <pthread.h>
 #include <errno.h>
 #include <limits.h>
+#include "rwlock_rp.h"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <unistd.h>
+#include <sys/syscall.h>
+#endif
+/* The host lock is reader-preferring (rwlock_rp.h): a PS4 (FreeBSD) rwlock lets a reader in while a writer waits, and the
+ * game (Havok) nests reads. winpthreads' pthread_rwlock blocks a new reader behind a queued writer, so a nested read
+ * deadlocked with the writer (freeze report: a writer and a reader both waiting on 'HavokWorld', nothing running). */
+static uint64_t own_tid(void) {
+#ifdef _WIN32
+    return GetCurrentThreadId();
+#else
+    return (uint64_t)syscall(SYS_gettid);
+#endif
+}
 typedef struct Holder {
     pthread_t thread;
+    uint64_t os_tid;
     unsigned readers, writer, pending;
     struct Holder *next;
 } Holder;
 typedef struct Rwlock {
-    pthread_rwlock_t native;
+    RpLock native;
     Holder *holders;
     unsigned inflight;
     char name[32];
@@ -48,7 +66,7 @@ static int create_locked(Rwlock **out,const char *name) {
     Rwlock *r=calloc(1,sizeof(*r));
     if (!r) return ENOMEM;
     if (name) snprintf(r->name,sizeof(r->name),"%s",name);
-    int e=pthread_rwlock_init(&r->native,NULL);
+    int e=rp_init(&r->native);
     if (e) { free(r); return e; }
     r->next=registry; registry=r; *out=r; ++created; return 0;
 }
@@ -101,7 +119,7 @@ static int32_t acquire(Rwlock **handle, enum Operation op, const GuestTime *time
     if (!h) {
         h=calloc(1,sizeof(*h));
         if (!h) { pthread_mutex_unlock(&registry_lock); return error(ENOMEM); }
-        h->thread=pthread_self(); h->next=r->holders; r->holders=h;
+        h->thread=pthread_self(); h->os_tid=own_tid(); h->next=r->holders; r->holders=h;
     }
     ++r->inflight; ++h->pending;
     pthread_mutex_unlock(&registry_lock);
@@ -110,10 +128,11 @@ static int32_t acquire(Rwlock **handle, enum Operation op, const GuestTime *time
     const char *kind=timed ? (writer ? "rwlock (timed write)" : "rwlock (timed read)")
                            : (writer ? "rwlock (write)" : "rwlock (read)");
     /* Timed operations first try the lock, matching POSIX timeout validation. */
-    if (attempt || timed) e=writer ? pthread_rwlock_trywrlock(&r->native) : pthread_rwlock_tryrdlock(&r->native);
+    if (attempt || timed) e=writer ? rp_try_write_lock(&r->native) : rp_try_read_lock(&r->native);
     else {
         runtime_wait_begin(kind,r,r->name,NULL,frame);
-        e=writer ? pthread_rwlock_wrlock(&r->native) : pthread_rwlock_rdlock(&r->native);
+        if (writer) rp_write_lock(&r->native); else rp_read_lock(&r->native);
+        e=0;
         runtime_wait_end();
     }
     if (timed && e==EBUSY) {
@@ -121,7 +140,7 @@ static int32_t acquire(Rwlock **handle, enum Operation op, const GuestTime *time
         else {
             struct timespec deadline={.tv_sec=(time_t)time->seconds,.tv_nsec=(long)time->nanoseconds};
             runtime_wait_begin(kind,r,r->name,NULL,frame);
-            e=writer ? pthread_rwlock_timedwrlock(&r->native,&deadline) : pthread_rwlock_timedrdlock(&r->native,&deadline);
+            e=writer ? rp_timed_write_lock(&r->native,&deadline) : rp_timed_read_lock(&r->native,&deadline);
             runtime_wait_end();
         }
     }
@@ -148,8 +167,10 @@ static ABI int32_t rw_unlock(Rwlock **handle) {
     Holder *h=r->holders;
     while (h && !pthread_equal(h->thread,pthread_self())) h=h->next;
     if (!h || (!h->readers && !h->writer)) { pthread_mutex_unlock(&registry_lock); return error(EPERM); }
-    int e=pthread_rwlock_unlock(&r->native);
-    if (!e) { if (h->writer) h->writer=0; else --h->readers; ++unlocks; }
+    int e=0;
+    if (h->writer) { rp_write_unlock(&r->native); h->writer=0; }
+    else { rp_read_unlock(&r->native); --h->readers; }
+    ++unlocks;
     prune_locked(r,h);
     pthread_mutex_unlock(&registry_lock); return error(e);
 }
@@ -160,7 +181,7 @@ static ABI int32_t rw_destroy(Rwlock **handle) {
     Rwlock *r=find_locked(*handle);
     if (!r) { pthread_mutex_unlock(&registry_lock); return error(EINVAL); }
     if (r->inflight || r->holders) { pthread_mutex_unlock(&registry_lock); return error(EBUSY); }
-    int e=pthread_rwlock_destroy(&r->native);
+    int e=rp_destroy(&r->native);
     if (!e) {
         Rwlock **link=&registry;
         while (*link!=r) link=&(*link)->next;
@@ -188,3 +209,21 @@ void runtime_rwlock_report(void) {
     pthread_mutex_unlock(&registry_lock);
 }
 
+
+/* Freeze report: every rwlock somebody holds or waits for, with the holders' OS thread ids (the same ids the report lists
+ * its threads by), so a lock deadlock names the thread that never released it. Snapshot: the lock state is read unlocked. */
+void runtime_rwlock_describe(char *out, size_t size) {
+    size_t n=0;
+    if (size) out[0]=0;
+    /* The report runs with the other threads suspended: one of them may own the registry, so never block on it. */
+    if (pthread_mutex_trylock(&registry_lock)) { snprintf(out,size,"  (rwlock registry busy: not listed)\n"); return; }
+    for (Rwlock *r=registry; r && n+1<size; r=r->next) {
+        if (!r->holders && !r->inflight) continue;
+        n+=(size_t)snprintf(out+n,size-n,"  rwlock '%s' %p: readers %u, writer %d, writers waiting %u, in flight %u\n",
+                            r->name[0] ? r->name : "?",(void *)r,r->native.readers,r->native.writer,r->native.writers_waiting,r->inflight);
+        for (Holder *h=r->holders; h && n+1<size; h=h->next)
+            n+=(size_t)snprintf(out+n,size-n,"    tid %llu: holds %u read%s%s, %u waiting\n",(unsigned long long)h->os_tid,h->readers,
+                                h->readers==1 ? "" : "s",h->writer ? " + WRITE" : "",h->pending);
+    }
+    pthread_mutex_unlock(&registry_lock);
+}

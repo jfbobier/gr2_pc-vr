@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- from neoenabler_GR2.xml: "1440p (PS4 Pro mode)" (author credited in Metadata) -->
+<Patch>
+  <TitleID>
+    <ID>CUSA00547</ID>
+    <ID>CUSA03694</ID>
+    <ID>CUSA04934</ID>
+    <ID>CUSA04943</ID>
+  </TitleID>
+  <Metadata isEnabled="true" Title="Gravity Rush 2 (Gravity Daze 2)" Name="1440p (PS4 Pro mode)" NeoRequires="pro" Note="2560x1440 output and render in PS4 Pro mode. Enable only one resolution entry." Author="Criminal (4K), gasb07" PatchVer="1.0" AppVer="01.11" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes32" Address="0x0142aa0b" Value="0x00000a00" />
+      <Line Type="bytes32" Address="0x0142aa10" Value="0x000005a0" />
+      <Line Type="bytes32" Address="0x0142aa21" Value="0x00000a00" />
+      <Line Type="bytes32" Address="0x0142aa2c" Value="0x000005a0" />
+      <Line Type="bytes" Address="0x0142ac41" Value="90909090" />
+      <Line Type="bytes" Address="0x0142b9a5" Value="90909090" />
+      <Line Type="bytes" Address="0x0142ba8e" Value="90909090" />
+      <Line Type="bytes32" Address="0x0189e630" Value="0x45200000" />
+      <Line Type="bytes32" Address="0x0189e634" Value="0x44b40000" />
+      <Line Type="bytes32" Address="0x0189e638" Value="0x39cccccd" />
+      <Line Type="bytes32" Address="0x0189e63c" Value="0x3a360b61" />
+      <Line Type="bytes" Address="0x01432191" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x01432448" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x01433823" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x01434099" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0143487e" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x01439cff" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0143f602" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0143f7ed" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0142e8aa" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0142aba7" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0142ad0e" Value="4839e40f1f4000" />
+    </PatchList>
+  </Metadata>
+</Patch>

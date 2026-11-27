@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
+#include <cstdlib>
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
@@ -141,7 +143,12 @@ s32 PS4_SYSV_ABI sceVideoOutRegisterBuffers(s32 handle, s32 startIndex, void* co
 
 s32 PS4_SYSV_ABI sceVideoOutSetFlipRate(s32 handle, s32 rate) {
     LOG_TRACE(Lib_VideoOut, "called");
-    driver->GetPort(handle)->flip_rate = rate;
+    // flat2vr: the game's requested flip rate (0: every vblank, 1: every second = 30 Hz at 60 Hz vblank ...), and
+    // GR2_FLIP_RATE=<n> overrides it (experiment: does the engine run on a variable time step?).
+    static const char* forced = std::getenv("GR2_FLIP_RATE");
+    std::printf("VideoOut: game sets flip rate %d%s\n", rate, forced ? " (overridden)" : "");
+    std::fflush(stdout);
+    driver->GetPort(handle)->flip_rate = forced ? std::atoi(forced) : rate;
     return ORBIS_OK;
 }
 
@@ -293,6 +300,16 @@ s32 PS4_SYSV_ABI sceVideoOutGetResolutionStatus(s32 handle, SceVideoOutResolutio
     }
 
     *status = port->resolution;
+    // flat2vr: GR2_OUTPUT_RES=<W>x<H> tells the game the display is that size (the console's output resolution); the
+    // community 1440p/4K resolution patches size the game's output buffer from this answer.
+    static const char* forced = std::getenv("GR2_OUTPUT_RES");
+    if (forced) {
+        int w = 0, h = 0;
+        if (std::sscanf(forced, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+            status->full_width = status->pane_width = w;
+            status->full_height = status->pane_height = h;
+        }
+    }
     return ORBIS_OK;
 }
 

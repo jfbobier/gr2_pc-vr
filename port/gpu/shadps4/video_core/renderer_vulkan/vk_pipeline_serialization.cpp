@@ -34,7 +34,7 @@
 
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
-static constexpr u32 ShaderBinaryVersion = 10u; // tlg: loop budgets (SotC); LDS barriers, S_WQM_B64; LDS scope per guest wave
+static constexpr u32 ShaderBinaryVersion = 14u; // flat2vr: VR UI vertex transform is a 3x3 (vr_hud; was 13: UI-scale keeps full-canvas vertices; 12: UI-scale epilogue + push data layout; 11, 10) // tlg: loop budgets (SotC); LDS barriers, S_WQM_B64; LDS scope per guest wave
 static constexpr u32 ShaderMetaVersion = 9u; // tlg: ImageResource::needs_native; LDS barrier scope per guest wave
 static constexpr u32 PipelineKeyVersion = 5u; // tlg: Info layout (ImageResource::needs_native)
 } // namespace Serialization

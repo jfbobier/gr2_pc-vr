@@ -163,7 +163,12 @@ static ABI int32_t ef_wait(EventFlag *ef,uint64_t pattern,uint32_t mode,uint64_t
 
 /* ---- Kernel queries ---- */
 /* Base PS4 (not Pro): 1080p output path and the 0xb0000000 GPU memory layout. */
-static ABI int32_t is_neo_mode(void) { return 0; }
+/* flat2vr: GR2_NEO=1 reports a PS4 Pro (Neo mode) so the community resolution patches (written for the Pro path) apply. */
+static ABI int32_t is_neo_mode(void) {
+    static int value=-1;
+    if (value<0) { const char *e=getenv("GR2_NEO"); value=(e && e[0]=='1'); }
+    return value;
+}
 static ABI int32_t available_flexible_memory(uint64_t *size) {
     if (!size) return KERR_EINVAL;
     *size=UINT64_C(448)*1024*1024; return 0;

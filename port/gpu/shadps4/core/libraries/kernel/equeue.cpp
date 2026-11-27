@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdio>
+#include <cstdlib>
 #include <atomic>
 #include <thread>
 #include <magic_enum/magic_enum.hpp>
@@ -558,6 +560,14 @@ int PS4_SYSV_ABI sceKernelAddTimerEvent(OrbisKernelEqueue eq, int id, OrbisKerne
     event.event.filter = OrbisKernelEvent::Filter::Timer;
     event.event.flags = OrbisKernelEvent::Flags::Add;
     event.event.fflags = 0;
+    // flat2vr: log the game's timer events; GR2_TIMER_SCALE=<f> scales every interval (experiment: is a periodic
+    // timer the frame limiter?).
+    static const char* timer_scale = std::getenv("GR2_TIMER_SCALE");
+    std::printf("Kernel: timer event id %d, %u us%s\n", id, unsigned(usec), timer_scale ? " (scaled)" : "");
+    std::fflush(stdout);
+    if (timer_scale) {
+        usec = OrbisKernelUseconds(double(usec) * std::atof(timer_scale));
+    }
     event.event.data = usec / 1000;
     event.event.udata = udata;
 
