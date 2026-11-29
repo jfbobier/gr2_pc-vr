@@ -300,6 +300,7 @@ namespace GR2VR
             e["GR2_VR_FOLLOW_GAIN"] = N(s.FollowSpeed);
             e["GR2_VR_KAT_UP"] = s.FollowKatUp ? "1" : "0";
             e["GR2_VR_LOG"] = s.DetailedLog ? "1" : "0";
+            e["GR2_VR_MOTION_BLUR"] = s.MotionBlur ? "1" : "0";
             if (!string.IsNullOrWhiteSpace(s.OpenXrRuntimeJson)) e["XR_RUNTIME_JSON"] = Clean(s.OpenXrRuntimeJson);
             return e;
         }

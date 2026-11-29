@@ -42,6 +42,8 @@
   "_ui_margin_help": "With ui_scale auto: how much of the visible area the HUD may use (0.92 = a small border; 1.0 = right to the edge, lower = more border).",
   "ui_vertex_shaders": "7ff3ec61,239eaa3a,591e6b63,13c2ea85",
   "_ui_vs_help": "Comma separated hex hashes of the UI vertex shaders to scale. 7ff3ec61 = the game's generic UI shader (text, markers, panels), 239eaa3a = more UI panels (speech bubbles), 591e6b63 = the gravity gauge, 13c2ea85 = the health bar. Full-screen draws of these shaders are never scaled. a4468099 and d77886dc are effects/composites: do not add them.",
+  "motion_blur": false,
+  "_motion_blur_help": "false (default) = the game's camera motion blur is off in VR (with the head camera every head turn would smear the picture); true = keep it.",
   "detailed_log": true,
   "_detailed_log_help": "true = periodic VR telemetry in the game's log (out\\logs\\run-*.log), useful for bug reports.",
   "game_dir": null,

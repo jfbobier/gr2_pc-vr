@@ -22,18 +22,21 @@ without VR the game plays flat as before.
   sit on their targets; gauges stay in front of the camera (glance at them).
 - **60 FPS and 1440p / 4K** through the community patches.
 - Cut-scenes, menus and comics on a flat screen in front of you.
+- **Recentre any time**: hold L3 + R3 (both sticks pressed) for a second, press F8, or use your headset's own recentre.
+- The game's **motion blur is off in VR** (with the head camera every head turn is a camera turn, which smeared the picture).
 - A fix in the port's movie player: looping movies that reached their end could spin forever (a freeze in comic scenes).
 
 ## Install (players)
 
 1. Install the Gravity Rush 2 PC port `v2026.10.24-a2e69a1` and check that it plays (flat).
-2. Download `GR2-VR-v0.1.zip` from the [releases](https://github.com/jfbobier/gr2_pc-vr/releases), unzip it anywhere.
+2. Download the latest `GR2-VR-v*.zip` from the [releases](https://github.com/jfbobier/gr2_pc-vr/releases), unzip it anywhere.
 3. Start `GR2VR.exe` (Windows 10/11, uses the built-in .NET Framework 4.8), pick your port folder (the one with
    `Play Gravity Rush 2.exe`), start your headset's OpenXR runtime, then **Launch in VR**.
 
 The launcher copies the VR game executable into the port's `out\` folder (the original is kept as
 `tlg-probe.exe.original`), adds the OpenXR loader, installs the 60 FPS / resolution patches you pick and sets the port
-launcher to windowed / vsync off. **Restore original** undoes all of it. Recentre: open and close the pause menu.
+launcher to windowed / vsync off. **Restore original** undoes all of it. Recentre: hold L3 + R3 for a second, press F8, or
+use the headset's own recentre (the view also recentres after menus).
 
 An alternative script starter (no UI) is in [`portable/`](portable) for a copy of the port folder.
 
@@ -53,6 +56,7 @@ An alternative script starter (no UI) is in [`portable/`](portable) for a copy o
 | `head_level` | off | drop the game camera's up/down angle (level horizon) |
 | HUD `hud` | world | `world` (in front of the game camera, markers on target) or `screen` (fixed in your view, shrunk to fit) |
 | HUD size `hud_scale` | 1.0 | 1 = markers exact; bigger HUD = markers drift outwards |
+| Motion blur `motion_blur` | off | the game's camera motion blur (it smears the picture at every head turn) |
 | Detailed VR log `detailed_log` | on | periodic VR telemetry in the game's run log (`out\logs`) |
 
 ## How it works (for modders)
@@ -72,6 +76,10 @@ renderer calls in at a few points marked `VR:`. Shader-side changes are in `shad
 - **HUD**: the game lays out its HUD for its own camera; each HUD vertex gets a per-frame homography (game screen ->
   direction of the game camera at a panel depth -> head camera -> rendered frustum), in the vertex shader epilogue.
 - **Stereo**: multiview twin pipelines with a per-view clip offset; compute passes that write the stereo images run per eye.
+- **Motion blur**: the full-screen pass with pixel shader `f696fe23` is left out of 3D frames (`GR2_VR_MOTION_BLUR=1` keeps
+  it); `GR2_VR_SKIP` takes more shader hashes (`ps:` / `vs:` / `cs:`) to leave out the same way.
+- **Recentre**: `runtime_pad.c` hands the pad buttons to the VR layer (L3 + R3 held, F8); the runtime's
+  `XrEventDataReferenceSpaceChangePending` (the headset's own recentre) recentres too.
 - Developer hooks (pass log, shader skip list, constant / camera dumps) only with `GR2_VR_DEV=1` (flag files in
   `GR2_VR_DEV_DIR`, default `C:\temp\harness`).
 

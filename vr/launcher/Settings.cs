@@ -36,6 +36,7 @@ namespace GR2VR
         public bool FollowKatUp = true;        // camera_mode stick
         public string OpenXrRuntimeJson;       // null = the system's active OpenXR runtime
         public bool DetailedLog = true;        // periodic VR telemetry in the game's run log
+        public bool MotionBlur;                // the game's camera motion blur (off: head turns would smear the picture)
 
         public static string FilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gr2vr.json");
 
@@ -73,6 +74,7 @@ namespace GR2VR
             s.FollowKatUp = Json.Bool(d, "follow_kat_up", s.FollowKatUp);
             s.OpenXrRuntimeJson = Json.Str(d, "openxr_runtime_json", null);
             s.DetailedLog = Json.Bool(d, "detailed_log", s.DetailedLog);
+            s.MotionBlur = Json.Bool(d, "motion_blur", s.MotionBlur);
             return s;
         }
 
@@ -108,6 +110,7 @@ namespace GR2VR
                 ["follow_kat_up"] = FollowKatUp,
                 ["openxr_runtime_json"] = string.IsNullOrWhiteSpace(OpenXrRuntimeJson) ? null : OpenXrRuntimeJson,
                 ["detailed_log"] = DetailedLog,
+                ["motion_blur"] = MotionBlur,
             };
             try { Json.WriteObject(FilePath, d); } catch { /* read-only folder: the settings just are not kept */ }
         }

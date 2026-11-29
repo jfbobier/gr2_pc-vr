@@ -1,6 +1,6 @@
 > **🥽 VR fork — a "mod of the mod".** This fork adds a **VR mode** (OpenXR, native stereo, head-tracked camera that
 > orbits around Kat, wider FOV, world-locked HUD) to HayatoG's Gravity Rush 2 PC port, version `v2026.10.24-a2e69a1`.
-> Everything else below is the upstream port. **VR: see [vr/README.md](vr/README.md)** and the [v0.1 release](https://github.com/jfbobier/gr2_pc-vr/releases/tag/v0.1).
+> Everything else below is the upstream port. **VR: see [vr/README.md](vr/README.md)** and the [latest release](https://github.com/jfbobier/gr2_pc-vr/releases/latest).
 > Upstream: [HayatoG/gr2_pc](https://github.com/HayatoG/gr2_pc).
 
 <p align="center"><img src="port/packaging/icon/gr2-icon-1024.png" width="160" alt=""></p>

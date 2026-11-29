@@ -232,6 +232,7 @@ struct State {
     Pose ref;                     // recentre reference: yaw-only orientation + position
     bool ref_set = false;
     bool recenter_pending = true; // first scene frame
+    std::atomic<std::chrono::steady_clock::rep> recenter_at{0}; // a recentre requested for this time (0: none)
     // The game's camera follows the head through small right-stick deflections (GR2_VR_STICK=0 turns it off): the
     // camera orientation (columns = view rows) at the recentre, the head's movement since it, and the game's camera now.
     float cm0[9]{1, 0, 0, 0, 1, 0, 0, 0, 1}, cm_now[9]{1, 0, 0, 0, 1, 0, 0, 0, 1}, head_rel[9]{1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -1018,7 +1019,15 @@ void EndFrame(const XrFrameState& state, bool scene_mode) {
 void PollEvents() {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     while (g.xr.PollEvent(g.instance, &event) == XR_SUCCESS) {
-        if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
+        if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+            // The player recentred in the headset's own menu: the LOCAL space moves, so the reference (made in the old space)
+            // is redone once the change is in effect (a little later: the event comes before the new space applies).
+            const auto& changed = reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
+            if (changed.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+                g.recenter_at.store((std::chrono::steady_clock::now() + std::chrono::milliseconds(300)).time_since_epoch().count());
+                Log("recentre: the headset's own recentre (its reference space changed)");
+            }
+        } else if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const auto& changed = reinterpret_cast<const XrEventDataSessionStateChanged&>(event);
             g.session_state = changed.state;
             Log("session state %d", int(changed.state));
@@ -1093,6 +1102,12 @@ void FrameLoop() {
             need_begin = true;
             SetPhase("locate head");
             UpdateHead(state.predictedDisplayTime); // the game's next frame renders with this head
+            if (const auto at = g.recenter_at.load();
+                at != 0 && std::chrono::steady_clock::now().time_since_epoch().count() >= at) {
+                g.recenter_at.store(0);
+                std::scoped_lock lock{g.head_mutex};
+                g.recenter_pending = true; // NoteCamera makes the new reference at the next 3D frame
+            }
 #ifdef _WIN32
             if (HeadMode()) {
                 HeadCamPublish(); // head camera: the newest head pose for the game's next camera copy
@@ -1737,27 +1752,69 @@ void PassLog(char kind, u64 a, u64 b, u32 w, u32 h, u32 mrt, bool depth) {
 // Development (file C:\temp\harness\skip.txt, re-read every second; hex hashes separated by spaces, "ps:" / "cs:" /
 // "vs:" prefixes): draws and dispatches with those shaders are not run. Finds what each post-process pass does.
 bool SkipPass(char kind, u64 hash) {
-    static std::mutex mutex;
-    static std::vector<std::pair<char, u32>> list;
-    static long long last = 0;
-    const long long now = std::chrono::steady_clock::now().time_since_epoch().count();
-    std::scoped_lock lock{mutex};
-    if (now - last > 1'000'000'000LL && !DevPath("").empty()) {
-        last = now;
-        list.clear();
-        if (FILE* f = std::fopen(DevPath("skip.txt").c_str(), "r")) {
-            char word[64];
-            while (std::fscanf(f, "%63s", word) == 1) {
-                if (word[2] == ':') {
-                    list.push_back({word[0], u32(std::strtoul(word + 3, nullptr, 16))});
+    static const bool dev = !DevPath("").empty(); // called for every draw: nothing to do here without GR2_VR_DEV=1
+    if (dev) {
+        static std::mutex mutex;
+        static std::vector<std::pair<char, u32>> list;
+        static long long last = 0;
+        const long long now = std::chrono::steady_clock::now().time_since_epoch().count();
+        std::scoped_lock lock{mutex};
+        if (now - last > 1'000'000'000LL) {
+            last = now;
+            list.clear();
+            if (FILE* f = std::fopen(DevPath("skip.txt").c_str(), "r")) {
+                char word[64];
+                while (std::fscanf(f, "%63s", word) == 1) {
+                    if (word[2] == ':') {
+                        list.push_back({word[0], u32(std::strtoul(word + 3, nullptr, 16))});
+                    }
                 }
+                std::fclose(f);
             }
-            std::fclose(f);
+        }
+        for (const auto& [k, h] : list) {
+            if (k == kind && h == u32(hash)) {
+                return true;
+            }
         }
     }
-    for (const auto& [k, h] : list) {
-        if (k == kind && h == u32(hash)) {
-            return true;
+    // GR2_VR_SKIP (same words as skip.txt): passes left out of 3D gameplay frames in VR, e.g. the game's motion blur, which
+    // the head camera's own movement would otherwise trigger at every head turn. Menus, movies and comics keep everything.
+    static const std::vector<std::pair<char, u32>> vr_list = [] {
+        std::vector<std::pair<char, u32>> out;
+        if (const char* e = std::getenv("GR2_VR_SKIP")) {
+            std::string text(e);
+            for (char& c : text) {
+                if (c == ',' || c == ';') {
+                    c = ' ';
+                }
+            }
+            size_t pos = 0;
+            while (pos < text.size()) {
+                const size_t end = std::min(text.find(' ', pos), text.size());
+                const std::string word = text.substr(pos, end - pos);
+                if (word.size() > 3 && word[2] == ':') {
+                    out.push_back({word[0], u32(std::strtoul(word.c_str() + 3, nullptr, 16))});
+                }
+                pos = end + 1;
+            }
+            Log("passes left out of 3D frames (GR2_VR_SKIP): %zu", out.size());
+        }
+        // The game's camera motion blur (full-screen pass, PS f696fe23, found 2026-11-29 by skipping each post pass during a
+        // right-stick turn: the deck planks stay sharp, still frames are unchanged). With the head camera every head turn is a
+        // camera turn, so it smeared the picture whenever the player looked around. Off in VR unless GR2_VR_MOTION_BLUR=1.
+        const char* mb = std::getenv("GR2_VR_MOTION_BLUR");
+        if (std::getenv("GR2_VR") && (!mb || mb[0] != '1')) {
+            out.push_back({'p', 0xf696fe23u});
+            Log("the game's motion blur is off in 3D frames (GR2_VR_MOTION_BLUR=1 keeps it)");
+        }
+        return out;
+    }();
+    if (!vr_list.empty() && g.running && g.was_scene.load(std::memory_order_relaxed)) {
+        for (const auto& [k, h] : vr_list) {
+            if (k == kind && h == u32(hash)) {
+                return true;
+            }
         }
     }
     return false;
@@ -1804,6 +1861,38 @@ extern "C" void gr2vr_stick(float user_x, float user_y, float* x, float* y) {
         *y = g.stick_y.load();
     } else {
         *x = *y = 0;
+    }
+}
+
+// The pad code (runtime_pad.c) hands every sample's buttons here: L3+R3 held together for 0.75 s, or the recentre key (F8),
+// recentre the view (the headset's present heading becomes "straight ahead" for the game's camera).
+extern "C" void gr2vr_buttons(uint32_t buttons, int recenter_key) {
+    using namespace Vulkan::Vr;
+    using clock = std::chrono::steady_clock;
+    constexpr uint32_t kL3 = 0x2, kR3 = 0x4;
+    static clock::time_point since{};
+    static bool held = false, fired = false, key_was = false;
+    const auto now = clock::now();
+    const char* why = nullptr;
+    if (recenter_key && !key_was) {
+        why = "F8";
+    }
+    key_was = recenter_key != 0;
+    if ((buttons & (kL3 | kR3)) == (kL3 | kR3)) {
+        if (!held) {
+            held = true;
+            fired = false;
+            since = now;
+        } else if (!fired && now - since >= std::chrono::milliseconds(750)) {
+            fired = true;
+            why = "L3+R3";
+        }
+    } else {
+        held = false;
+    }
+    if (why && g.running) {
+        g.recenter_at.store(now.time_since_epoch().count());
+        Log("recentre: %s", why);
     }
 }
 

@@ -610,6 +610,7 @@ static void apply_mouse_touch(PadData *d) {
     if (mouse_pad.out.click) d->buttons|=BTN_TOUCHPAD;
 }
 extern void gr2vr_stick(float user_x, float user_y, float *x, float *y); /* gpu/shadps4/.../vr/gr2_vr.cpp */
+extern void gr2vr_buttons(uint32_t buttons, int recenter_key); /* VR recentre: L3+R3 held, or F8 (gr2_vr.cpp) */
 static void key_axis(uint8_t *axis, bool negative, bool positive) {
     if (negative || positive) *axis=(uint8_t)(128-(negative ? 128 : 0)+(positive ? 127 : 0));
 }
@@ -806,6 +807,10 @@ static void sample(PadData *d) {
     uint8_t *axes[4]={&d->left_x,&d->left_y,&d->right_x,&d->right_y};
     for (int i=0;i<4;++i) if (injected.stick[i]>=0) *axes[i]=(uint8_t)injected.stick[i];
     play_click(d);
+    {   /* flat2vr: the VR layer recentres on L3+R3 held together (or F8 with the game window focused) */
+        const bool *k=SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetKeyboardState(NULL) : NULL;
+        gr2vr_buttons(d->buttons,k && k[SDL_SCANCODE_F8]);
+    }
     if (hold_after_capture) {
         if (d->buttons) d->buttons=0;
         else hold_after_capture=0;

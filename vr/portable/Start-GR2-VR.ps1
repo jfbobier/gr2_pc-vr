@@ -58,6 +58,7 @@ if ($hud -notin 'world', 'screen') { throw 'gr2vr.json: "hud" must be "world" or
 Set-Env GR2_VR_HUD $hud
 Set-Env GR2_VR_HUD_SCALE ([double](Get-Setting 'hud_scale' 1.0)).ToString($inv)
 if (Get-Setting 'detailed_log' $true) { Set-Env GR2_VR_LOG '1' } else { Set-Env GR2_VR_LOG '0' }
+if (Get-Setting 'motion_blur' $false) { Set-Env GR2_VR_MOTION_BLUR '1' } else { Set-Env GR2_VR_MOTION_BLUR '0' }
 $uiScale = Get-Setting 'ui_scale' 'auto'
 if ("$uiScale" -eq 'auto') { Set-Env GR2_VR_UI_SCALE 'auto' } else { Set-Env GR2_VR_UI_SCALE ([double]$uiScale).ToString($inv) }
 Set-Env GR2_VR_UI_MARGIN ([double](Get-Setting 'ui_margin' 0.92)).ToString($inv)

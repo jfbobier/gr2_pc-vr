@@ -24,6 +24,7 @@ namespace GR2VR
         readonly ComboBox _fov = Combo("Your headset's own (heaviest)", "1.0 - the game's own (50 degrees)", "1.2", "1.3", "1.4",
                                        "1.5 - about 70 degrees (recommended)", "1.6", "1.7", "1.8");
         readonly ComboBox _fovLev = Combo("Your headset's own (recommended)", "Same as walking");
+        readonly CheckBox _motionBlur = Check("The game's motion blur (off recommended: it smears the picture when you turn your head)");
 
         readonly ComboBox _camera = Combo("Your head turns the view (recommended)", "Your head steers the game's camera (older mode)");
         readonly NumericUpDown _pivot = Num(0, 1, 0.1, 1);
@@ -94,6 +95,7 @@ namespace GR2VR
             Row(pic, "Stereo", _stereo);
             Row(pic, "Field of view (game camera)", _fov);
             Row(pic, "Field of view while levitating", _fovLev);
+            Row(pic, "", _motionBlur);
             root.Controls.Add(pic);
 
             var cam = Group("Camera", 2);
@@ -139,7 +141,8 @@ namespace GR2VR
                 AutoSize = true, MaximumSize = new Size(700, 0), Padding = new Padding(0, 6, 0, 8),
                 Text = "Start your headset's OpenXR runtime (SteamVR, Meta Link / Air Link, Virtual Desktop...) and connect a gamepad first. " +
                        "Launching copies the VR game executable into the port folder (the original is kept; 'Restore original' puts it back). " +
-                       "Recentre: open and close the pause menu. The first VR start compiles shaders: expect a minute of stutter.",
+                       "Recentre: hold L3 + R3 (both sticks pressed) for a second, press F8, or use your headset's own recentre. " +
+                       "The first VR start compiles shaders: expect a minute of stutter.",
             });
 
             var buttons = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 3, AutoSize = true };
@@ -321,6 +324,7 @@ namespace GR2VR
             _hud.SelectedIndex = s.Hud == "screen" ? 1 : 0;
             _hudScale.Value = Clamp(s.HudScale, _hudScale);
             _log.Checked = s.DetailedLog;
+            _motionBlur.Checked = s.MotionBlur;
             _eyeHeight.SelectedIndex = s.EyeHeight == 1080 ? 1 : s.EyeHeight == 1440 ? 2 : s.EyeHeight == 2160 ? 3 : 0;
             _ipdAuto.Checked = s.IpdMeters == null;
             _ipd.Value = Clamp(s.IpdMeters ?? 0.064, _ipd);
@@ -354,6 +358,7 @@ namespace GR2VR
             _s.Hud = _hud.SelectedIndex == 1 ? "screen" : "world";
             _s.HudScale = (double)_hudScale.Value;
             _s.DetailedLog = _log.Checked;
+            _s.MotionBlur = _motionBlur.Checked;
             _s.EyeHeight = _eyeHeight.SelectedIndex == 1 ? 1080 : _eyeHeight.SelectedIndex == 2 ? 1440 : _eyeHeight.SelectedIndex == 3 ? (int?)2160 : null;
             _s.IpdMeters = _ipdAuto.Checked ? null : (double?)(double)_ipd.Value;
             _s.WorldScale = (double)_scale.Value;
