@@ -24,6 +24,8 @@ without VR the game plays flat as before.
 - Cut-scenes, menus and comics on a flat screen in front of you.
 - **Recentre any time**: hold L3 + R3 (both sticks pressed) for a second, press F8, or use your headset's own recentre.
 - The game's **motion blur is off in VR** (with the head camera every head turn is a camera turn, which smeared the picture).
+- **Your saves wherever they are**: the launcher can use the saves of another copy of the port (a "save folder").
+- A **basic log** by default (start-up, warnings, freezes, crashes; almost no writes while playing) and a debug log on demand.
 - A fix in the port's movie player: looping movies that reached their end could spin forever (a freeze in comic scenes).
 
 ## Install (players)
@@ -37,6 +39,13 @@ The launcher copies the VR game executable into the port's `out\` folder (the or
 `tlg-probe.exe.original`), adds the OpenXR loader, installs the 60 FPS / resolution patches you pick and sets the port
 launcher to windowed / vsync off. **Restore original** undoes all of it. Recentre: hold L3 + R3 for a second, press F8, or
 use the headset's own recentre (the view also recentres after menus).
+
+The window shows everything on one screen (no scrolling); the rarely changed settings (eye distance, world scale, OpenXR
+runtime...) are under **Advanced...**, and **Defaults** puts every setting back.
+
+**Saves**: by default the game uses the port folder's own `user\savedata`. If your saves are in another copy of the port, set
+**Saves** to that copy's `user` (or `savedata`) folder; **Find** lists the copies with saves on the drive. Paths on a removable
+drive are found again when it gets another letter on another PC.
 
 An alternative script starter (no UI) is in [`portable/`](portable) for a copy of the port folder.
 
@@ -57,7 +66,8 @@ An alternative script starter (no UI) is in [`portable/`](portable) for a copy o
 | HUD `hud` | world | `world` (in front of the game camera, markers on target) or `screen` (fixed in your view, shrunk to fit) |
 | HUD size `hud_scale` | 1.0 | 1 = markers exact; bigger HUD = markers drift outwards |
 | Motion blur `motion_blur` | off | the game's camera motion blur (it smears the picture at every head turn) |
-| Detailed VR log `detailed_log` | on | periodic VR telemetry in the game's run log (`out\logs`) |
+| Saves `save_dir` | (empty) | the port folder's own saves, or another copy's `user` / `savedata` folder |
+| Debug log `debug_log` | off | basic log: start-up, warnings, freezes, crashes; debug: also periodic telemetry and statistics (`out\logs`) |
 
 ## How it works (for modders)
 
@@ -78,6 +88,10 @@ renderer calls in at a few points marked `VR:`. Shader-side changes are in `shad
 - **Stereo**: multiview twin pipelines with a per-view clip offset; compute passes that write the stereo images run per eye.
 - **Motion blur**: the full-screen pass with pixel shader `f696fe23` is left out of 3D frames (`GR2_VR_MOTION_BLUR=1` keeps
   it); `GR2_VR_SKIP` takes more shader hashes (`ps:` / `vs:` / `cs:`) to leave out the same way.
+- **Saves**: `GR2_SAVE_DIR` (a `savedata` folder, or a folder that contains one) replaces `<user>/savedata` in
+  `runtime_savedata.c`; settings, mods and caches stay in the port's `user` folder.
+- **Logging**: in VR the port's periodic statistics (`TlgStats::enabled`), the audio report and the VR telemetry are written only
+  with `GR2_VR_LOG=1`: every line is flushed, and a steady stream of them choked a USB drive. Flat play keeps `TLG_FRAME_STATS`.
 - **Recentre**: `runtime_pad.c` hands the pad buttons to the VR layer (L3 + R3 held, F8); the runtime's
   `XrEventDataReferenceSpaceChangePending` (the headset's own recentre) recentres too.
 - Developer hooks (pass log, shader skip list, constant / camera dumps) only with `GR2_VR_DEV=1` (flag files in
@@ -88,7 +102,8 @@ renderer calls in at a few points marked `VR:`. Shader-side changes are in `shad
 - The port: as upstream (MSYS2 CLANG64, `port/build.sh`); the OpenXR headers are vendored, the loader
   (`libopenxr_loader.dll`, Khronos, Apache-2.0) is loaded at runtime from `out\`.
 - The launcher: `dotnet build -c Release vr/launcher/GR2VR.csproj` (target .NET Framework 4.8; needs the 4.8 reference
-  assemblies / developer pack).
+  assemblies / developer pack). The package puts `window_icon.bmp` (the game window's icon) in its `vr\` folder; the icons come
+  from `make_icon.py`.
 
 ## Known limits
 

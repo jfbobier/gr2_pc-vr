@@ -36,6 +36,83 @@ namespace GR2VR
 
         public static string Clean(string path) => (path ?? "").Trim().Trim('"');
 
+        /// <summary>A saved path that no longer exists is tried again on this launcher's own drive: a removable drive gets
+        /// another letter on another PC (H: on one, D: on the other) and the port, the game and the saves are usually on it.</summary>
+        public static string Resolve(string path)
+        {
+            path = Clean(path);
+            if (path.Length < 3 || Directory.Exists(path) || File.Exists(path)) return path;
+            if (path[1] != ':' || !char.IsLetter(path[0])) return path;
+            // this launcher's drive first, then every other ready drive (the launcher may live on C: and the port on the USB drive)
+            var letters = new List<char>();
+            var mine = Path.GetPathRoot(Base);
+            if (!string.IsNullOrEmpty(mine) && char.IsLetter(mine[0])) letters.Add(char.ToUpperInvariant(mine[0]));
+            try
+            {
+                foreach (var d in DriveInfo.GetDrives())
+                    if (d.IsReady && char.IsLetter(d.Name[0]) && !letters.Contains(char.ToUpperInvariant(d.Name[0])))
+                        letters.Add(char.ToUpperInvariant(d.Name[0]));
+            }
+            catch { }
+            foreach (var letter in letters)
+            {
+                if (letter == char.ToUpperInvariant(path[0])) continue;
+                var moved = letter + path.Substring(1);
+                if (Directory.Exists(moved) || File.Exists(moved)) return moved;
+            }
+            return path;
+        }
+
+        /// <summary>The savedata folder a "save folder" setting points at: the folder itself when it is named savedata,
+        /// else its savedata subfolder (a port's "user" folder). Null when there is none.</summary>
+        public static string SaveDataDir(string path)
+        {
+            path = Resolve(path);
+            if (path.Length == 0 || !Directory.Exists(path)) return null;
+            if (string.Equals(Path.GetFileName(path.TrimEnd('\\', '/')), "savedata", StringComparison.OrdinalIgnoreCase)) return path;
+            var sub = Path.Combine(path, "savedata");
+            return Directory.Exists(sub) ? sub : null;
+        }
+
+        /// <summary>The saves in a savedata folder: count and newest write time (null when there are none).</summary>
+        public static (int Count, DateTime? Newest) SaveInfo(string saveData)
+        {
+            try
+            {
+                var dirs = Directory.GetDirectories(saveData).SelectMany(Directory.GetDirectories).ToArray(); // <user id>\<title>
+                if (dirs.Length == 0) return (0, null);
+                var newest = dirs.SelectMany(d => Directory.GetFiles(d, "*", SearchOption.AllDirectories))
+                                 .Select(File.GetLastWriteTime).DefaultIfEmpty(DateTime.MinValue).Max();
+                return (dirs.Length, newest == DateTime.MinValue ? (DateTime?)null : newest);
+            }
+            catch { return (0, null); }
+        }
+
+        /// <summary>Folders that hold Gravity Rush 2 saves (user\savedata of a port install), on the drives of the port
+        /// folder and of this launcher, one level deep: what "Find" proposes.</summary>
+        public static List<string> FindSaveFolders(string port)
+        {
+            var found = new List<string>();
+            var roots = new[] { Path.GetPathRoot(Resolve(port)), Path.GetPathRoot(Base) }
+                .Where(r => !string.IsNullOrEmpty(r)).Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var root in roots)
+            {
+                IEnumerable<string> folders;
+                try { folders = Directory.GetDirectories(root); } catch { continue; }
+                foreach (var f in folders)
+                {
+                    var user = Path.Combine(f, "user");
+                    var data = Path.Combine(user, "savedata");
+                    try
+                    {
+                        if (Directory.Exists(data) && SaveInfo(data).Count > 0) found.Add(user);
+                    }
+                    catch { }
+                }
+            }
+            return found.OrderByDescending(u => SaveInfo(Path.Combine(u, "savedata")).Newest ?? DateTime.MinValue).ToList();
+        }
+
         public static string PackageProblem()
         {
             foreach (var f in new[] { VrExe, VrLoader, Path.Combine(VrMods, OurMods[0]) })
@@ -46,7 +123,7 @@ namespace GR2VR
 
         public static string PortProblem(string port)
         {
-            port = Clean(port);
+            port = Resolve(port);
             if (port.Length == 0) return "Pick the folder of the Gravity Rush 2 PC port (the one with 'Play Gravity Rush 2.exe').";
             if (!File.Exists(Path.Combine(port, "Play Gravity Rush 2.exe")))
                 return "No 'Play Gravity Rush 2.exe' in this folder: pick the folder of the Gravity Rush 2 PC port.";
@@ -59,7 +136,7 @@ namespace GR2VR
         {
             try
             {
-                var f = Path.Combine(Clean(port), "VERSION");
+                var f = Path.Combine(Resolve(port), "VERSION");
                 return File.Exists(f) ? File.ReadAllText(f).Trim() : null;
             }
             catch { return null; }
@@ -68,7 +145,7 @@ namespace GR2VR
         /// <summary>The folder holding eboot.bin: the given one or its "Game" subfolder. Null if neither has it.</summary>
         public static string ResolveGameDir(string path)
         {
-            path = Clean(path);
+            path = Resolve(path);
             if (path.Length == 0) return null;
             foreach (var c in new[] { path, Path.Combine(path, "Game") })
                 if (File.Exists(Path.Combine(c, "eboot.bin"))) return c;
@@ -109,7 +186,7 @@ namespace GR2VR
         {
             try
             {
-                var a = new FileInfo(Probe(Clean(port)));
+                var a = new FileInfo(Probe(Resolve(port)));
                 var b = new FileInfo(VrExe);
                 return a.Exists && b.Exists && a.Length == b.Length && a.LastWriteTimeUtc == b.LastWriteTimeUtc;
             }
@@ -188,7 +265,7 @@ namespace GR2VR
         /// <summary>The port's original executable and launcher settings back, the VR mods out. Returns what was done.</summary>
         public static string Restore(string port)
         {
-            port = Clean(port);
+            port = Resolve(port);
             if (PortProblem(port) is string p) return p;
             if (IsRunning()) return "Gravity Rush 2 is running. Close it first.";
             var done = new List<string>();
@@ -299,7 +376,11 @@ namespace GR2VR
             e["GR2_VR_ZOOM_FILL"] = N(s.ZoomFill);
             e["GR2_VR_FOLLOW_GAIN"] = N(s.FollowSpeed);
             e["GR2_VR_KAT_UP"] = s.FollowKatUp ? "1" : "0";
-            e["GR2_VR_LOG"] = s.DetailedLog ? "1" : "0";
+            e["GR2_VR_LOG"] = s.DebugLog ? "1" : "0";   // basic log by default (see gr2_vr.cpp Verbose)
+            e["TLG_FRAME_STATS"] = s.DebugLog ? "1" : "0"; // the port's periodic statistics (its launcher would set 1)
+            if (!string.IsNullOrWhiteSpace(s.SaveDir) && SaveDataDir(s.SaveDir) is string saves) e["GR2_SAVE_DIR"] = saves;
+            var icon = Path.Combine(VrDir, "window_icon.bmp");
+            if (File.Exists(icon)) e["TLG_WINDOW_ICON"] = icon;
             e["GR2_VR_MOTION_BLUR"] = s.MotionBlur ? "1" : "0";
             if (!string.IsNullOrWhiteSpace(s.OpenXrRuntimeJson)) e["XR_RUNTIME_JSON"] = Clean(s.OpenXrRuntimeJson);
             return e;
@@ -323,8 +404,10 @@ namespace GR2VR
         /// <summary>Prepares everything and starts the game. Returns an error text, or null on success.</summary>
         public static string Launch(VrSettings s)
         {
-            Note("launch: port '" + Clean(s.PortDir) + "' (" + (PortVersion(s.PortDir) ?? "no VERSION") + "), game '" +
-                 (string.IsNullOrWhiteSpace(s.GameDir) ? "from the port launcher: " + (LauncherGameDir() ?? "none") : s.GameDir) + "'");
+            Note("launch: port '" + Resolve(s.PortDir) + "' (" + (PortVersion(Resolve(s.PortDir)) ?? "no VERSION") + "), game '" +
+                 (string.IsNullOrWhiteSpace(s.GameDir) ? "from the port launcher: " + (LauncherGameDir() ?? "none") : Resolve(s.GameDir)) +
+                 "', saves '" + (string.IsNullOrWhiteSpace(s.SaveDir) ? "the port's own" : (SaveDataDir(s.SaveDir) ?? s.SaveDir + " (no savedata)")) +
+                 "', log " + (s.DebugLog ? "debug" : "basic"));
             var result = LaunchInner(s);
             Note(result == null ? "launch: started" : "launch: " + result);
             return result;
@@ -333,18 +416,23 @@ namespace GR2VR
         static string LaunchInner(VrSettings s)
         {
             if (PackageProblem() is string pkg) return pkg;
-            var port = Clean(s.PortDir);
+            var port = Resolve(s.PortDir);
             if (PortProblem(port) is string p) return p;
             string gameDir = null;
             if (!string.IsNullOrWhiteSpace(s.GameDir))
             {
-                gameDir = ResolveGameDir(s.GameDir);
+                gameDir = ResolveGameDir(Resolve(s.GameDir));
                 if (gameDir == null) return "No eboot.bin in the game folder you set (nor in its 'Game' subfolder).";
             }
-            else if (LauncherGameDir() == null)
+            else
             {
-                return "The port's launcher has no valid game folder yet: set the game folder here (the one with eboot.bin).";
+                // the port launcher's own game folder, on this PC's drive letter (written back below so its check passes)
+                gameDir = LauncherGameDir();
+                if (gameDir == null)
+                    return "The port's launcher has no valid game folder yet: set the game folder here (the one with eboot.bin).";
             }
+            if (!string.IsNullOrWhiteSpace(s.SaveDir) && SaveDataDir(s.SaveDir) == null)
+                return "The save folder you set has no 'savedata' folder (pick the folder with your saves, or clear the field).";
             if (IsRunning()) return "Gravity Rush 2 is already running. Close it first.";
             try
             {

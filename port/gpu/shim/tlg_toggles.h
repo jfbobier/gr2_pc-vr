@@ -93,8 +93,15 @@ inline std::atomic<std::uint64_t> gpu_frames{0};
 inline std::atomic<std::uint64_t> t_resident{0}, t_protect{0}, t_image_create{0}, t_refresh{0},
     t_staging{0}, t_host_wait{0}, t_copy{0}, copy_bytes{0}, t_read_faults{0}, read_faults{0},
     t_write_faults{0}, t_copy_cpu{0}, copy_sys_us{0}, copy_minflt{0}, t_gc{0}, t_readback_wait{0};
-/// Diagnostics are collected only with TLG_FRAME_STATS=1.
+/// Diagnostics are collected only with TLG_FRAME_STATS=1. flat2vr: in VR (GR2_VR=1) only with GR2_VR_LOG=1 (debug log):
+/// the periodic statistics lines are flushed to the log every few seconds, a steady stream of small writes to the
+/// install's drive (a USB drive choked on it, 2026-11-29); the basic log keeps start-up, warnings, freezes and crashes.
 inline const bool enabled = [] {
+    const char* vr = std::getenv("GR2_VR");
+    if (vr && vr[0] == '1') {
+        const char* debug = std::getenv("GR2_VR_LOG");
+        return debug != nullptr && debug[0] == '1';
+    }
     const char* env = std::getenv("TLG_FRAME_STATS");
     return env && env[0] == '1';
 }();

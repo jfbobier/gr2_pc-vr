@@ -61,12 +61,15 @@ void Log(const char* format, ...) {
     std::fflush(stdout);
 }
 
-// GR2_VR_LOG=0: no periodic telemetry lines (pose, follow, head camera, headset rate); start-up lines, warnings, recentres and
-// changes (zoom, FOV lock) stay. Default on (the lines are what a bug report needs).
+// Log levels (2026-11-30). Basic (default): start-up and configuration, warnings and errors, recentres, mode switches
+// (levitation), the watchdog, freeze and crash reports - what the usual problems (start-up, crash) need, and almost no writes
+// while playing. Debug (GR2_VR_LOG=1): also the periodic telemetry (pose, follow, head camera, headset rate, zoom and FOV
+// factor changes) and the port's own frame statistics (TlgStats::enabled). Every line is flushed: on a USB drive a steady
+// stream of them made the game choke.
 bool Verbose() {
     static const bool on = [] {
         const char* e = std::getenv("GR2_VR_LOG");
-        return !e || e[0] != '0';
+        return e && e[0] == '1';
     }();
     return on;
 }
@@ -371,7 +374,9 @@ void Init() {
         Log("no openxr_loader.dll next to the executable or on PATH: VR off");
         return;
     }
-    LoadFunctions(XR_NULL_HANDLE);
+    // Before an instance exists only xrCreateInstance may be looked up (asking for the others made the loader print a
+    // "VUID-xrGetInstanceProcAddr-instance-parameter" error each at start-up); the rest after xrCreateInstance.
+    g.xr.GetInstanceProcAddr(XR_NULL_HANDLE, "xrCreateInstance", reinterpret_cast<PFN_xrVoidFunction*>(&g.xr.CreateInstance));
     const char* extensions[] = {XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
     XrInstanceCreateInfo info{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(info.applicationInfo.applicationName, "Gravity Rush 2 VR");
@@ -968,9 +973,13 @@ void EndFrame(const XrFrameState& state, bool scene_mode) {
                     const float fit = std::min(hx / layer.tan_x, hy / layer.tan_y);
                     const float fill = std::max(hx / layer.tan_x, hy / layer.tan_y);
                     zoom = std::max(0.5f, fit + g.zoom_fill * (fill - fit));
+                    // debug log only, and at most every 2 s (the zoom glides a little every frame while the game's FOV moves)
                     static float logged = 0.f;
-                    if (std::abs(logged - zoom) > 1e-3f) {
+                    static auto logged_at = std::chrono::steady_clock::time_point{};
+                    const auto zoom_now = std::chrono::steady_clock::now();
+                    if (Verbose() && std::abs(logged - zoom) > 0.01f * zoom && zoom_now - logged_at >= std::chrono::seconds(2)) {
                         logged = zoom;
+                        logged_at = zoom_now;
                         Log("zoom: picture tan %.3f x %.3f, headset %.3f x %.3f: fit %.3f fill %.3f -> %.3f", layer.tan_x,
                             layer.tan_y, hx, hy, fit, fill, zoom);
                     }
@@ -2136,7 +2145,7 @@ void FovLockFrame(bool scene) {
         Log("fov lock: %s camera (game %.1f deg)", levitating ? "levitation" : "walking", 2.f * std::atan(game_tan) * 57.29578f);
     }
     if ((scene && !scene_logged && game_tan > 0.f) ||
-        (std::abs(k - logged_k) > 0.05f * logged_k && now - logged_at > std::chrono::seconds(2))) {
+        (Verbose() && std::abs(k - logged_k) > 0.05f * logged_k && now - logged_at > std::chrono::seconds(2))) {
         scene_logged = scene_logged || (scene && game_tan > 0.f);
         logged_k = k;
         logged_at = now;

@@ -81,8 +81,35 @@ static int make_dirs(const char *path) {
     for (char *p=buffer+1;*p;++p) if (*p=='/') { *p=0; mkdir(buffer,0755); *p='/'; }
     return mkdir(buffer,0755) && errno!=EEXIST ? -1 : 0;
 }
+/* flat2vr: GR2_SAVE_DIR puts the saves somewhere else than <user>/savedata (the VR launcher's "save folder": a copy of the
+ * port played before keeps its saves). It names either the savedata folder itself or a folder that contains one (a port's
+ * "user" folder); settings, mods and caches stay in <user>. */
+static const char *save_root(void) {
+    static char dir[520];
+    static int done;
+    if (!done) {
+        done=1;
+        const char *e=getenv("GR2_SAVE_DIR");
+        if (e && *e) {
+            snprintf(dir,sizeof(dir),"%s",e);
+            size_t n=strlen(dir);
+            while (n>1 && (dir[n-1]=='/' || dir[n-1]=='\\')) dir[--n]=0;
+            const char *last=dir+n;
+            while (last>dir && last[-1]!='/' && last[-1]!='\\') --last;
+            const char *want="savedata";
+            int same=strlen(last)==8;
+            for (int i=0;same && i<8;++i) same=(last[i]|0x20)==want[i];
+            if (!same) snprintf(dir+n,sizeof(dir)-n,"/savedata");
+        } else {
+            snprintf(dir,sizeof(dir),"%s/savedata",runtime_file_user_dir());
+        }
+        printf("Runtime: saves in %s\n",dir);
+        fflush(stdout);
+    }
+    return dir;
+}
 static void root(int32_t user, const char *title, char *out, size_t size) {
-    snprintf(out,size,"%s/savedata/%d/%s",runtime_file_user_dir(),user,title && *title ? title : title_id);
+    snprintf(out,size,"%s/%d/%s",save_root(),user,title && *title ? title : title_id);
 }
 static int valid_name(const char *name, size_t max) {
     size_t n=strnlen(name,max);

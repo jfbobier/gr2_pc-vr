@@ -289,7 +289,7 @@ void CameraMotion::OnDisplayPass(VideoCore::ImageId frame) {
         static u32 scene_frames = 0, flat_frames = 0;
         (frame_has_camera ? scene_frames : flat_frames)++;
         const auto now = std::chrono::steady_clock::now();
-        if (now - window_start >= std::chrono::seconds(1)) {
+        if (now - window_start >= std::chrono::seconds(1) && TlgStats::enabled) {
             std::printf("Harness: scene_frames=%u flat_frames=%u fov_deg=%.1f cam_pos=%.2f,%.2f,%.2f fwd=%.3f,%.3f,%.3f\n",
                         scene_frames, flat_frames,
                         current.valid ? 2.0f * std::atan(1.0f / current.proj[1]) * 57.29578f : 0.0f,

@@ -57,7 +57,13 @@ $hud = [string](Get-Setting 'hud' 'world')
 if ($hud -notin 'world', 'screen') { throw 'gr2vr.json: "hud" must be "world" or "screen"' }
 Set-Env GR2_VR_HUD $hud
 Set-Env GR2_VR_HUD_SCALE ([double](Get-Setting 'hud_scale' 1.0)).ToString($inv)
-if (Get-Setting 'detailed_log' $true) { Set-Env GR2_VR_LOG '1' } else { Set-Env GR2_VR_LOG '0' }
+# log: basic by default (start-up, warnings, freezes, crashes); debug_log true adds the periodic telemetry and statistics
+if (Get-Setting 'debug_log' $false) { Set-Env GR2_VR_LOG '1'; Set-Env TLG_FRAME_STATS '1' } else { Set-Env GR2_VR_LOG '0'; Set-Env TLG_FRAME_STATS '0' }
+$saveDir = Get-Setting 'save_dir' $null
+if ($saveDir) {
+    if (-not [IO.Path]::IsPathRooted($saveDir)) { $saveDir = Join-Path $root $saveDir }
+    Set-Env GR2_SAVE_DIR $saveDir
+} else { Set-Env GR2_SAVE_DIR $null }
 if (Get-Setting 'motion_blur' $false) { Set-Env GR2_VR_MOTION_BLUR '1' } else { Set-Env GR2_VR_MOTION_BLUR '0' }
 $uiScale = Get-Setting 'ui_scale' 'auto'
 if ("$uiScale" -eq 'auto') { Set-Env GR2_VR_UI_SCALE 'auto' } else { Set-Env GR2_VR_UI_SCALE ([double]$uiScale).ToString($inv) }

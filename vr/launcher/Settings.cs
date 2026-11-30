@@ -10,6 +10,7 @@ namespace GR2VR
     {
         public string PortDir = "";            // the Gravity Rush 2 PC port (the folder with "Play Gravity Rush 2.exe")
         public string GameDir;                 // null = the one set in the port's own launcher
+        public string SaveDir;                 // null = the port's own user\savedata; else a savedata folder or a folder with one
         public string Resolution = "2160";     // render size per eye: 1080, 1440, 2160
         public int? EyeHeight;                 // headset image height (null = the render's own)
         public bool Fps60 = true;
@@ -35,7 +36,7 @@ namespace GR2VR
         public double FollowSpeed = 1.0;       // camera_mode stick
         public bool FollowKatUp = true;        // camera_mode stick
         public string OpenXrRuntimeJson;       // null = the system's active OpenXR runtime
-        public bool DetailedLog = true;        // periodic VR telemetry in the game's run log
+        public bool DebugLog;                  // debug log: periodic telemetry (off: basic log, start-up / warnings / crashes)
         public bool MotionBlur;                // the game's camera motion blur (off: head turns would smear the picture)
 
         public static string FilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "gr2vr.json");
@@ -73,7 +74,8 @@ namespace GR2VR
             s.FollowSpeed = Json.Num(d, "follow_speed", s.FollowSpeed);
             s.FollowKatUp = Json.Bool(d, "follow_kat_up", s.FollowKatUp);
             s.OpenXrRuntimeJson = Json.Str(d, "openxr_runtime_json", null);
-            s.DetailedLog = Json.Bool(d, "detailed_log", s.DetailedLog);
+            s.DebugLog = Json.Bool(d, "debug_log", s.DebugLog); // "detailed_log" (v0.1-0.2, on by default) is not carried over
+            s.SaveDir = Json.Str(d, "save_dir", null);
             s.MotionBlur = Json.Bool(d, "motion_blur", s.MotionBlur);
             return s;
         }
@@ -84,6 +86,7 @@ namespace GR2VR
             {
                 ["port_dir"] = PortDir,
                 ["game_dir"] = string.IsNullOrWhiteSpace(GameDir) ? null : GameDir,
+                ["save_dir"] = string.IsNullOrWhiteSpace(SaveDir) ? null : SaveDir,
                 ["resolution"] = Resolution,
                 ["eye_height"] = EyeHeight,
                 ["fps60"] = Fps60,
@@ -109,7 +112,7 @@ namespace GR2VR
                 ["follow_speed"] = FollowSpeed,
                 ["follow_kat_up"] = FollowKatUp,
                 ["openxr_runtime_json"] = string.IsNullOrWhiteSpace(OpenXrRuntimeJson) ? null : OpenXrRuntimeJson,
-                ["detailed_log"] = DetailedLog,
+                ["debug_log"] = DebugLog,
                 ["motion_blur"] = MotionBlur,
             };
             try { Json.WriteObject(FilePath, d); } catch { /* read-only folder: the settings just are not kept */ }

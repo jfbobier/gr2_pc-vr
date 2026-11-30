@@ -321,8 +321,15 @@ static ABI int32_t a3d_port_advance(uint32_t port_id) {
         ++p->count; ++stat_advanced;
     }
     uint64_t now=now_ns();
+    /* flat2vr: in VR the 10-second report is a debug-log line (GR2_VR_LOG=1); it is flushed with the port lock held, which
+     * on a slow USB drive also stalled the audio. The summary at exit stays. */
+    static int periodic=-1;
+    if (periodic<0) {
+        const char *vr=getenv("GR2_VR"), *debug=getenv("GR2_VR_LOG");
+        periodic=!(vr && vr[0]=='1') || (debug && debug[0]=='1');
+    }
     if (!stat_last_ns) stat_last_ns=now;
-    else if (now-stat_last_ns>=10000000000u) {
+    else if (periodic && now-stat_last_ns>=10000000000u) {
         stat_last_ns=now;
         runtime_gr2_audio3d_report();
     }

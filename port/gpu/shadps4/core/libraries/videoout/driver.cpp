@@ -314,7 +314,7 @@ void VideoOutDriver::Flip(const Request& req) {
                                                 : 0);
 
     // tlg: TLG_FRAME_STATS=1 prints flip rate and frame time spread every 5 seconds.
-    static const bool frame_stats = EmulatorSettingsImpl::Flag("TLG_FRAME_STATS", false);
+    static const bool frame_stats = TlgStats::enabled; // flat2vr: was Flag("TLG_FRAME_STATS"); in VR only with the debug log
     if (frame_stats) {
         using Clock = std::chrono::steady_clock;
         static Clock::time_point window_start = Clock::now(), last = window_start;

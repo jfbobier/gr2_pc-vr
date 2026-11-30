@@ -8,7 +8,8 @@
     <AssemblyName>GR2VR</AssemblyName>
     <RootNamespace>GR2VR</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.2.0</Version>
+    <ApplicationIcon>gr2vr.ico</ApplicationIcon>
+    <Version>0.3.0</Version>
     <Product>Gravity Rush 2 VR launcher</Product>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
